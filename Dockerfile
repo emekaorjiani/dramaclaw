@@ -11,7 +11,7 @@ ARG CODEX_RUNTIME_IMAGE="docker.io/claymorelab/codex-dramaclaw:926a8f2@sha256:be
 FROM rust:1.95-bookworm AS vtracer-builder
 RUN cargo install --locked --version 1.0.0-alpha.3 vtracer-cli
 
-# Node for the vendored OpenFilm Studio (the 「视频合成与剪辑」 editor). The distro's node is
+# Node for the vendored OpenFilm Studio (the "Video Compositing & Editing" editor). The distro's node is
 # older than the vendored server expects; the binary is copied into the final image.
 FROM node:22-bookworm-slim AS node-runtime
 
@@ -42,9 +42,9 @@ ARG TARGETARCH
 COPY --from=vtracer-builder /usr/local/cargo/bin/vtracer /usr/local/bin/vtracer
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
-# 项目全程用 uv 管理(与 host 一致)。Dockerfile 也用 uv,使 uv.lock 锁版本 +
-# [[tool.uv.dependency-metadata]] override(da2 的 torch==2.5.0 冲突、sharp 的 gsplat)
-# 生效——pip 不认这些 override,会在 da2/world 解析冲突时 build 失败。
+# The project uses uv end-to-end (matching the host). The Dockerfile also uses uv so that uv.lock version pinning +
+# [[tool.uv.dependency-metadata]] overrides (da2's torch==2.5.0 conflict, sharp's gsplat)
+# take effect — pip ignores these overrides and fails the build when resolving da2/world dependency conflicts.
 RUN pip install --no-cache-dir uv
 
 ENV ST_EDITION=ce \
@@ -81,12 +81,12 @@ COPY deploy/codex/ /tmp/codex-bom/
 # Also execute it to catch loader/shared-library failures on the target platform.
 RUN set -eux; \
     python3 /tmp/codex-bom/verify_runtime.py \
-        --ref "${CODEX_REF}" --version "${CODEX_VERSION}" --arch "${TARGETARCH}"; \
+    --ref "${CODEX_REF}" --version "${CODEX_VERSION}" --arch "${TARGETARCH}"; \
     test "$(codex-dramaclaw --version)" = "codex-cli ${CODEX_VERSION}"
 
 WORKDIR /app
 
-# OpenFilm Studio (the 「视频合成与剪辑」 editor) runs from this tree at request time: the Python
+# OpenFilm Studio (the "Video Compositing & Editing" editor) runs from this tree at request time: the Python
 # backend spawns scripts/openfilm_studio/run.mjs with the vendored server and patched UI.
 # node_modules comes from the lockfile stage, never from the build context.
 COPY --from=openfilm-deps /openfilm/node_modules ./vendor/openfilm/node_modules
@@ -110,8 +110,8 @@ COPY scripts/openfilm_studio ./scripts/openfilm_studio
 RUN node scripts/openfilm_studio/smoke.mjs
 
 COPY pyproject.toml uv.lock README.md ./
-# license 正文按 REUSE 惯例只存于 LICENSES/(pyproject license-files 指向它),
-# hatchling 构建 wheel 时需要这份文件在上下文中。
+# Per REUSE conventions, full license texts reside only in LICENSES/ (referenced by pyproject license-files);
+# hatchling requires this directory in the build context when building the wheel.
 COPY LICENSES ./LICENSES
 COPY NOTICE ./NOTICE
 COPY src ./src
@@ -130,18 +130,18 @@ RUN set -eux; \
     command -v bwrap; \
     codex-linux-sandbox --help >/dev/null
 
-# 资产完整性兜底(等价原 wheel 检查):login 媒体须随 src 带入(.dockerignore 已 ! 放行)。
+# Asset integrity fallback check (equivalent to the original wheel check): login media must be included with src (.dockerignore whitelists them via !).
 RUN test -f src/novelvideo/assets/login_bgm.mp3 \
     && test -f src/novelvideo/assets/login_bg_v1.mp4 \
     && test -f src/novelvideo/assets/login_bg_v2.mp4 \
     && test -f src/novelvideo/assets/login_bg_v3.mp4
 
-# 可选 3DGS/SHARP「world」特性。默认精简镜像。INSTALL_WORLD=1 时:
-#   - node + @playcanvas/splat-transform(PLY→SOG,MIT)装到 PATH
-#   - uv sync --extra world(torch/sharp@apple/ml-sharp/da2/…;经 uv override 去 gsplat
-#     + 化解 da2 torch 冲突,与 host `uv sync --extra world` 完全一致)
-# 模型权重不烤进镜像:运行时自动下载到可写卷(Apple 研究许可,绝不再分发)。
-# 注:slim base 为 CPU;GPU 加速需 CUDA base + nvidia runtime。
+# Optional 3DGS/SHARP "world" feature. Slim image by default. When INSTALL_WORLD=1:
+#   - node + @playcanvas/splat-transform (PLY->SOG, MIT) installed to PATH
+#   - uv sync --extra world (torch/sharp@apple/ml-sharp/da2/...; removes gsplat via uv override
+#     + resolves da2 torch conflicts, matching `uv sync --extra world` on the host)
+# Model weights are not baked into the image: downloaded automatically to a writable volume at runtime (Apple research license; never redistribute).
+# Note: Slim base is CPU-only; GPU acceleration requires a CUDA base + nvidia runtime.
 ARG INSTALL_WORLD=0
 # The SDK declares its stock runtime as a dependency. Remove that unused
 # binary so an operator cannot bypass CODEX_BIN and re-enable metadata logs.
@@ -151,13 +151,13 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends git; \
     if [ "$INSTALL_WORLD" = "1" ]; then \
-        apt-get install -y --no-install-recommends nodejs npm; \
-        npm install -g @playcanvas/splat-transform; \
-        uv sync --frozen --no-dev --extra world \
-          --no-install-package openai-codex-cli-bin; \
+    apt-get install -y --no-install-recommends nodejs npm; \
+    npm install -g @playcanvas/splat-transform; \
+    uv sync --frozen --no-dev --extra world \
+    --no-install-package openai-codex-cli-bin; \
     else \
-        uv sync --frozen --no-dev \
-          --no-install-package openai-codex-cli-bin; \
+    uv sync --frozen --no-dev \
+    --no-install-package openai-codex-cli-bin; \
     fi; \
     /app/.venv/bin/python -m novelvideo.ladybug_json_extension; \
     mkdir -p /data; \

@@ -1,17 +1,17 @@
-# DramaClaw CE — 镜像模式：三个服务全部拉已发布镜像（不构建）。这是三服务运行定义的唯一来源，
-# docker-compose.yml（源码构建）通过 extends 复用它。
+# DramaClaw CE — Image Mode: All three services pull pre-built released images (no local build). This is the single source of truth for the three-service runtime definition;
+# docker-compose.yml (source build) reuses it via `extends`.
 #   cp .env.example .env && docker compose -f docker-compose.release.yml up -d
-# 版本：DRAMACLAW_VERSION（api/web）与 DRAMACLAW_GATEWAY_VERSION（网关）来自 .env，未设时用下面的默认值；
-#      发布准备时同步更新应用与 api/web 默认版本，再合入 main、打 tag。国内拉取慢：.env 设 DRAMACLAW_IMAGE_PREFIX=claymore-registry.cn-chengdu.cr.aliyuncs.com/dramaclaw（ACR 只放钉 tag）。
-# 三服务：api + 内置 newapi 网关（DramaClaw 维护的 dramaclaw-gateway，:3000）+ web（:8080）。
-# 首启打开 http://localhost:8080 → 设置 → 模型：选「官方」粘贴 DC key、或「自定义」一键初始化内置网关、或「本地 + 官方混合」。
-# 默认模式是官方，此时内置网关只是常驻待命；.env 写 NEWAPI_PROVISIONER_ENABLED=false 可禁用一键初始化。
+# Versions: DRAMACLAW_VERSION (api/web) and DRAMACLAW_GATEWAY_VERSION (gateway) come from .env; defaults below are used if unset.
+#           During release preparation, update the app and api/web default versions synchronously before merging to main and tagging. Slow pulls in mainland China: set DRAMACLAW_IMAGE_PREFIX=claymore-registry.cn-chengdu.cr.aliyuncs.com/dramaclaw in .env (ACR only hosts pinned tags).
+# Three services: api + built-in newapi gateway (DramaClaw-maintained dramaclaw-gateway, :3000) + web (:8080).
+# On first launch, open http://localhost:8080 → Settings → Models: choose "Official" to paste your DC key, "Custom" for one-click initialization of the built-in gateway, or "Local + Official Hybrid".
+# Default mode is Official, in which the built-in gateway remains on standby; set NEWAPI_PROVISIONER_ENABLED=false in .env to disable one-click initialization.
 services:
   api:
     image: ${DRAMACLAW_IMAGE_PREFIX:-claymorelab}/dramaclaw:${DRAMACLAW_VERSION:-2.2.0}
     restart: unless-stopped
-    # 运行时从宿主 .env 注入 model/LLM key；镜像版允许没有 .env（首启后再补也行）。
-    # environment: 块仍覆盖此处同名变量，保持 CE inline 模式强制不变。
+    # Injects model/LLM keys from host .env at runtime; image mode allows running without .env (you can add it after first launch).
+    # The `environment:` block still overrides variables of the same name here, keeping CE inline mode enforced.
     env_file:
       - path: .env
         required: false
@@ -30,40 +30,40 @@ services:
       # reach. Keep the original timeline editor in Compose deployments until an authenticated proxy
       # is available; source-local scripts/start-ce.sh uses the .env.example default instead.
       SUPERTALE_OPENFILM_STUDIO_ENABLED: "0"
-      # 运行时用哪个网关由应用设置（settings.db 的 model_gateway_mode）决定，CE 的网关路由不回退到 env；
-      # NEWAPI_BASE_URL 只是兜底，默认官方地址，与桌面版 main.js 一致。
+      # Which gateway is used at runtime is determined by app settings (model_gateway_mode in settings.db); CE gateway routing does not fall back to env vars.
+      # NEWAPI_BASE_URL is only a fallback, defaulting to the official endpoint, matching main.js in the desktop edition.
       NEWAPI_BASE_URL: "${NEWAPI_BASE_URL:-https://relayclaw.cdnfg.com/v1}"
-      # 以下四项只给 provisioner 用（用户切到「自定义 / 本地 + 官方混合」时一键初始化内置网关），
-      # 由 compose 强制覆盖 .env 里的 127.0.0.1 地址（进容器是错的）。
+      # The following four items are strictly for the provisioner (one-click initialization of the built-in gateway when switching to "Custom / Local + Official Hybrid"),
+      # forcibly overriding 127.0.0.1 addresses from .env via compose (since 127.0.0.1 is invalid inside the container).
       NEWAPI_ADMIN_BASE_URL: http://newapi:3000
       NEWAPI_SQL_DSN: local
       NEWAPI_SQLITE_PATH: /newapi-data/one-api.db
       NEWAPI_ADMIN_USERNAME: root
-      # 默认开；用户在同目录 .env 里写 NEWAPI_PROVISIONER_ENABLED=false 即可关（compose 插值读 .env）。
+      # Enabled by default; users can disable it by setting NEWAPI_PROVISIONER_ENABLED=false in the .env file in the same directory (compose interpolation reads .env).
       NEWAPI_PROVISIONER_ENABLED: "${NEWAPI_PROVISIONER_ENABLED:-true}"
-    # 宿主发布端口可配，便于一机多套（每套换 ST_API_PORT + 换 -p 项目名）。
-    # 冒号右侧 8780 是容器内端口，固定不变（web 经内部网络访问它）。
+    # Host-published port is configurable to allow multiple instances on one machine (change ST_API_PORT + use a different -p project name per instance).
+    # Container port 8780 on the right of the colon is fixed (web accesses it over the internal network).
     ports:
       - "${ST_API_PORT:-8780}:8780"
     volumes:
       - ce-data:/data
       - newapi-data:/newapi-data
-    # 只等网关容器启动，不等其健康：官方模式用户不用网关，网关拉不到/端口冲突不能拖垮 api。
+    # Only waits for the gateway container to start, not for it to become healthy: users in Official mode do not use the gateway, so pull failures or port conflicts must not block api startup.
     depends_on:
       newapi:
         condition: service_started
 
-  # 内置 newAPI 网关（OpenAI 兼容），DramaClaw 维护的修改版，源码 https://github.com/dramaclaw/dramaclaw-gateway 。
-  # 默认使用 newapi-data 卷里的 SQLite；DramaClaw 通过共享卷自动初始化管理员、运行令牌、渠道与模型映射。
+  # Built-in newAPI gateway (OpenAI-compatible), a modified fork maintained by DramaClaw; source at https://github.com/dramaclaw/dramaclaw-gateway .
+  # Uses SQLite in the newapi-data volume by default; DramaClaw automatically initializes the admin user, runtime token, channels, and model mappings via the shared volume.
   newapi:
     image: ${DRAMACLAW_IMAGE_PREFIX:-claymorelab}/dramaclaw-gateway:${DRAMACLAW_GATEWAY_VERSION:-v1.0.0-rc.24-dramaclaw.5}
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-      # 留空 = 内置 SQLite（容器内 /data/one-api.db），与 api 侧 /newapi-data/one-api.db 是同一文件。
+      # Leave blank = built-in SQLite (/data/one-api.db inside the container), which is the exact same file as /newapi-data/one-api.db on the api side.
       SQL_DSN: ""
-    # 默认只绑本机回环：网关的首启 setup 页在初始化前对任何能访问 3000 的人开放。
-    # 需要从别的机器进网关后台时，.env 设 ST_NEWAPI_BIND=0.0.0.0。
+    # Binds only to local loopback by default: the gateway's first-run setup page is open to anyone who can reach port 3000 before initialization.
+    # Set ST_NEWAPI_BIND=0.0.0.0 in .env if you need to access the gateway admin panel from other machines.
     ports:
       - "${ST_NEWAPI_BIND:-127.0.0.1}:${ST_NEWAPI_PORT:-3000}:3000"
     volumes:
@@ -85,7 +85,7 @@ services:
     environment:
       BACKEND_HOST: api
       BACKEND_PORT: "8780"
-    # 浏览器打开的就是这个端口（默认 8080）。一机多套时换 ST_WEB_PORT。
+    # This is the port opened in the browser (default 8080). Change ST_WEB_PORT when running multiple instances on a single machine.
     ports:
       - "${ST_WEB_PORT:-8080}:80"
     depends_on:
